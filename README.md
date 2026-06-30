@@ -1,17 +1,17 @@
-# nopaque
+# sopaque
 
-**Type‑Safe Opaque Pointers for ABI Boundaries**
+**Simple Type‑Safe Opaque Pointers for ABI Boundaries**
 
-`nopaque` provides smart pointers (`Box`, `Rc`, `Arc`) that are **opaque** and **type‑guarded** by a compile‑time hash. They are designed to be safely passed across foreign function interfaces (e.g., C ABIs) where the concrete type must remain hidden.
+`sopaque` provides smart pointers (`Box`, `Rc`, `Arc`) that are **opaque** and **type‑guarded** by a compile‑time hash. They are designed to be safely passed across foreign function interfaces (e.g., C ABIs) where the concrete type must remain hidden.
 
 ## The Problem
 
-When writing libraries that expose a C API, you often need to return opaque handles to internal data structures. However, Rust’s type system cannot enforce that a handle returned from one function isn’t accidentally used with another function expecting a different type. `nopaque` solves this by embedding a unique hash of the type name into the handle’s type itself, preventing mismatches at compile time.
+When writing libraries that expose a C API, you often need to return opaque handles to internal data structures. However, Rust’s type system cannot enforce that a handle returned from one function isn’t accidentally used with another function expecting a different type. `sopaque` solves this by embedding a unique hash of the type name into the handle’s type itself, preventing mismatches at compile time.
 
 ## How It Works
 
 - Each pointer is `#[repr(transparent)]` and stores a single `usize` address, making it ABI‑compatible with `void*` or `uintptr_t`.
-- Metadata (size, alignment, drop function, reference count) is stored **just before** the actual data.
+- Metadata (size, alignment, drop function, reference count) is stored **just after** the actual data.
 - The `_T` const parameter is a 64‑bit FNV‑1a hash of the type name (or a custom token). This hash is part of the type, so mixing handles of different types is impossible without an explicit cast.
 
 ## Perfomance
@@ -57,7 +57,7 @@ All types are `Send`/`Sync` as appropriate.
 ### Provider Side (defines the type)
 
 ```rust
-use nopaque::{Box, boxed};
+use sopaque::{Box, boxed};
 
 struct Person {
     name: String,

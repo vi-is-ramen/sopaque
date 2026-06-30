@@ -1,6 +1,7 @@
 use core::{alloc::Layout, cmp::max, marker::PhantomData};
 use core::mem::size_of;
 use core::mem::align_of;
+use core::ptr::addr_of;
 
 use crate::call_implicit_drop;
 
@@ -93,22 +94,23 @@ struct Meta {
 /// }
 /// ```
 #[repr(transparent)]
-pub struct Box<const _T: usize, Tx>(
+pub struct Box<const _T: usize, Tx, const S: usize>(
     #[doc(hidden)] usize,
     PhantomData<Tx>,
 );
 
-impl<const _T: usize, Tx> core::fmt::Debug for Box<_T, Tx> {
+impl<const _T: usize, Tx, const S: usize> core::fmt::Debug for Box<_T, Tx, S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_fmt(format_args!("Box![{:p}]", self.0 as *const ()))
     }
 }
 
-impl<const _T: usize, Tx> core::ops::Drop for Box<_T, Tx> {
+impl<const _T: usize, Tx, const S: usize> core::ops::Drop for Box<_T, Tx, S> {
     #[inline(always)]
     fn drop(&mut self) {
+        if S == 0 { panic!("Consumer tried to drop type-erased Box") }
         let meta =
-            unsafe { ((self.0 as usize - size_of::<Meta>()) as *mut Meta).as_mut_unchecked() };
+            unsafe { ((self.0 as usize + S) as *mut Meta).as_mut_unchecked() };
         let layout =
             unsafe { Layout::from_size_align_unchecked(meta.size as usize, meta.align as usize) };
         unsafe {
@@ -117,7 +119,7 @@ impl<const _T: usize, Tx> core::ops::Drop for Box<_T, Tx> {
     }
 }
 
-impl<const _T: usize, Tx> Box<_T, Tx> {
+impl<const _T: usize, Tx, const S: usize> Box<_T, Tx, S> {
     /// Creates a new `Box` owning the provided value.
     ///
     /// The value is moved into a freshly allocated memory block with
@@ -127,24 +129,24 @@ impl<const _T: usize, Tx> Box<_T, Tx> {
     ///
     /// This function will panic if the allocation fails (rare in practice).
     pub fn new<T>(t: T) -> Self {
+        if S == 0 { panic!("Consumer tried to construct type-erased Box"); }
+        if S != size_of::<T>() { panic!("Invalid sized type provided for Box<_, _, {}>: {}", S, size_of::<T>()); }
         let align = max(align_of::<T>(), 8);
-        let padding = (align - size_of::<Meta>() % align) % align;
-        let size = padding + size_of::<Meta>() + size_of::<T>();
+        let size = size_of::<Meta>() + size_of::<T>() + 8 - size_of::<T>() % 8;
         let layout = unsafe { Layout::from_size_align_unchecked(size, align) };
         let addr = unsafe { alloc::alloc::alloc(layout) };
-        let meta = unsafe { ((addr as usize + padding) as *mut Meta).as_mut_unchecked() };
-        let data =
-            unsafe { ((addr as usize + padding + size_of::<Meta>()) as *mut T).as_mut_unchecked() };
+        let data = unsafe { ((addr as usize) as *mut T).as_mut_unchecked() };
+        let meta = unsafe { ((addr as usize + S + 8 - 8 % size_of::<T>()) as *mut Meta).as_mut_unchecked() };
         meta.at = addr;
         meta.align = align as u16;
         meta.size = size as u32;
         meta.drop = call_implicit_drop::<T>;
         *data = t;
-        Self(addr as usize + padding + size_of::<Meta>(), PhantomData)
+        Self(addr_of!(*data) as usize, PhantomData)
     }
 }
 
-impl<const _T: usize, Tx> core::ops::Deref for Box<_T, Tx> {
+impl<const _T: usize, Tx, const S: usize> core::ops::Deref for Box<_T, Tx, S> {
     type Target = Tx;
 
     fn deref(&self) -> &Self::Target {
@@ -152,7 +154,7 @@ impl<const _T: usize, Tx> core::ops::Deref for Box<_T, Tx> {
     }
 }
 
-impl<const _T: usize, Tx> core::ops::DerefMut for Box<_T, Tx> {
+impl<const _T: usize, Tx, const S: usize> core::ops::DerefMut for Box<_T, Tx, S> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         unsafe { (self.0 as *mut Tx).as_mut_unchecked() }
     }
@@ -169,8 +171,8 @@ impl<const _T: usize, Tx> core::ops::DerefMut for Box<_T, Tx> {
 /// The hash is derived from the token sequence (`MyType`). The `&` is
 /// a syntactic marker that tells the macro to use that token as the inner type.
 pub macro Box {
-    (&$($x:tt)+) => { Box<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, $($x)+> },
-    ($($x:tt)+) => { Box<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, ()> },
+    (&$($x:tt)+) => { Box<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, $($x)+, { core::mem::size_of::<$($x)+>() }> },
+    ($($x:tt)+) => { Box<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, (), 0> },
 }
 
 /// Alias for the `Box` macro using turbofish syntax.
@@ -179,6 +181,6 @@ pub macro Box {
 /// type produced by `Box!` but uses `::<>` for the const parameter.
 /// The same two‑form semantics apply.
 pub macro boxed {
-    (&$($x:tt)+) => { Box::<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, $($x)+> },
-    ($($x:tt)+) => { Box::<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, ()> },
+    (&$($x:tt)+) => { Box::<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, $($x)+, { core::mem::size_of::<$($x)+>() }> },
+    ($($x:tt)+) => { Box::<{ crate::hash!(stringify!($($x)+).as_bytes()) as usize }, (), 0> },
 }

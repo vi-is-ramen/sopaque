@@ -1,12 +1,13 @@
 [package]
-name = "nopaque"
-version = "0.2.4"
+name = "sopaque"
+version = "0.2.5"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Type-Safe Opaque Pointers"
 readme = "README.md"
-repository = "https://github.com/vi-is-ramen/nopaque/"
+repository = "https://github.com/vi-is-ramen/sopaque/"
 
 [features]
 default = ["std"]
 std = []
+debug = []
